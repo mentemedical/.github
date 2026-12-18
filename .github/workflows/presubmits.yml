@@ -1,0 +1,45 @@
+# Checks this repository on EVERY ready pull request to main and on every push to main.
+#
+# Why it exists: every pull request here gets at least one automated check. This workflow has no
+# `paths` or `paths-ignore` filter. Do not add one.
+#
+# What it runs: this repository holds only Markdown. The check reads every tracked text file as UTF-8
+# (binary files, such as images, are skipped). No secret, and no network after the checkout.
+#
+# Cost rules:
+#  - DRAFT PRs run no CI: the job carries an `if` on the draft flag, so a draft reports "skipped" (no
+#    runner, no minutes); marking the PR ready (`ready_for_review`) or pushing to a ready PR runs it.
+#  - A newer push to a PR cancels the older run of that PR; a run on main is never cancelled (its group
+#    is per commit).
+name: Presubmit Checks
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review]
+  push:
+    branches: [main]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  run_presubmits:
+    name: "Run Presubmit Checks"
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+
+      - name: Every tracked file is UTF-8 text
+        run: |
+          git ls-files -z | while IFS= read -r -d '' f; do
+            case "$(file -b --mime-encoding -- "$f")" in binary) continue ;; esac
+            iconv -f UTF-8 -t UTF-8 "$f" > /dev/null || { echo "::error file=$f::$f is not UTF-8 text"; exit 1; }
+          done
